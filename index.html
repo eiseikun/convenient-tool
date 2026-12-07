@@ -610,7 +610,6 @@
     chipManualDraft:{},       // 手入力の下書き {日付: [{name,count}]}
     chipSearch:'',
     chipShowAll:false,
-    chipShowHidden:false,     // ランキングに非表示リストの人も含めるか
     chipCalOpen:false,
     chipCalMonth:null,
     chipScrollY:0,
@@ -744,7 +743,7 @@
   let chipEntries = [];
   let chipNameLinks = {}; // {現在の名前: [旧名, ...]}  旧名で入力しても現在の名前として登録する
   let chipMembers = [];   // 手動で追加したメンバー（寄付記録がなくても名簿に残る）
-  let chipHidden = [];    // 非表示リスト（他クラン・脱退）のメンバー。候補・ランキング・合計に出さない（記録は残る）
+  let chipHidden = [];    // 非表示リスト（他クラン・脱退）のメンバー。登録時の候補に出さない（ランキング・合計には含める）
   let chipRoles = {};     // {'YYYY-MM-DD': {captain:'名前', vip:'名前'}}  船長・VIP（寄付なしの特別枠）
   let chipCloudStatus = 'idle'; // idle | ok | error
   let chipRenderPending = false;
@@ -1159,17 +1158,17 @@
       return Object.assign({rank: rank}, it);
     });
   }
-  function chipDayList(date, includeHidden){
-    const items = chipEntries.filter(function(e){ return e.date === date && (includeHidden || chipHidden.indexOf(e.name) < 0); })
+  function chipDayList(date, excludeHidden){
+    const items = chipEntries.filter(function(e){ return e.date === date && (!excludeHidden || chipHidden.indexOf(e.name) < 0); })
       .map(function(e){ return {name: e.name, value: e.count}; });
     items.sort(function(a,b){ return b.value - a.value || a.name.localeCompare(b.name, 'ja'); });
     return rankList(items);
   }
-  function chipRangeList(start, end, includeHidden){
+  function chipRangeList(start, end, excludeHidden){
     const map = new Map();
     chipEntries.forEach(function(e){
       if(e.date < start || e.date > end) return;
-      if(!includeHidden && chipHidden.indexOf(e.name) >= 0) return;
+      if(excludeHidden && chipHidden.indexOf(e.name) >= 0) return;
       const m = map.get(e.name) || {name: e.name, value: 0, days: 0};
       m.value += e.count; m.days += 1;
       map.set(e.name, m);
@@ -2275,17 +2274,13 @@
       </div>`;
   }
 
-  function chipHiddenToggleHtml(){
-    if(!chipHidden.length) return '';
-    return `<div class="at-btn at-btn-ghost at-btn-sm" data-action="chipToggleShowHidden">${state.chipShowHidden ? '✓ ' : ''}非表示リスト（他クラン）も表示（${chipHidden.length}人）</div>`;
-  }
   function chipsDayView(){
     const dates = chipDates().slice().reverse();
     if(!dates.length){
       return chipEmpty('まだ寄付データが登録されていません。<br>右上の「⚙ 管理者」からデータを取り込んでください。');
     }
     const date = chipSelectedDate();
-    const list = chipDayList(date, state.chipShowHidden);
+    const list = chipDayList(date);
     return `
       <div class="at-pillrow" id="at-chip-date-pills" data-preserve-scroll>
         ${dates.map(function(d){
@@ -2294,7 +2289,6 @@
       </div>
       <div class="at-chip-note">日付を選ぶとその日のランキングを表示します。名前をタップすると日ごとの寄付枚数の履歴を見られます。</div>
       <div style="text-align:right;margin-bottom:10px;display:flex;gap:8px;justify-content:flex-end;flex-wrap:wrap;">
-        ${chipHiddenToggleHtml()}
         <div class="at-btn at-btn-gold at-btn-sm" data-action="captureChips">📸 画像として保存</div>
       </div>
       ${chipCaptureBlock(fmtDateJP(date), 'この日の合計寄付チップ', list, false, 'この日の寄付データはありません。', chipRolesHtml(chipRolesForDay(date)))}
@@ -2303,7 +2297,7 @@
 
   function chipsRangeView(){
     const b = chipRangeBounds();
-    const list = chipRangeList(b.start, b.end, state.chipShowHidden);
+    const list = chipRangeList(b.start, b.end);
     const rangeLabel = `${fmtSlash(b.start)} 〜 ${fmtSlash(b.end)}`;
     // 指定期間の日数（開始日・終了日を含むカレンダー日数）で割った日平均
     const sd = parseYMD(b.start), ed = parseYMD(b.end);
@@ -2328,7 +2322,6 @@
       </div>
       <div class="at-chip-note">名前をタップすると日ごとの寄付枚数の履歴を見られます。</div>
       <div style="text-align:right;margin-bottom:10px;display:flex;gap:8px;justify-content:flex-end;flex-wrap:wrap;">
-        ${chipHiddenToggleHtml()}
         <div class="at-btn at-btn-gold at-btn-sm" data-action="captureChips">📸 画像として保存</div>
       </div>
       ${chipCaptureBlock(rangeLabel, '期間中の合計寄付チップ', list, true, 'この期間の寄付データはありません。', chipRolesHtml(chipRolesInRange(b.start, b.end)), rangeMetas)}
@@ -2348,7 +2341,7 @@
       const v = mine[d];
       let rankCell = 'ー';
       if(v != null){
-        const rec = chipDayList(d, state.chipShowHidden || chipHidden.indexOf(name) >= 0).filter(function(x){ return x.name === name; })[0];
+        const rec = chipDayList(d).filter(function(x){ return x.name === name; })[0];
         if(rec) rankCell = `<span class="at-badge ${rec.rank<=3 ? 'r'+rec.rank : ''}">${rec.rank}</span>`;
       }
       return `<div class="at-hist-row ${v==null?'none':''}">
@@ -2574,7 +2567,7 @@
         </div>`;
     })() : '';
     const secNames = `
-        <div class="at-panel-desc" style="margin-bottom:10px;">メンバーの追加・改名・削除ができます。チェックを外すと「非表示リスト（他クラン・脱退）」に移り、登録時の候補・ランキング・合計に出なくなります（記録は残ります。チェックを入れ直すと戻ります）。名前を変えた人は「改名」を押してください。改名に気づかず別の人として登録された場合は、下の「名前を合体」（または各行の「合体」）で後からまとめられます。過去の記録は新しい名前にまとめられ、旧名は下に表示されます。以降、旧名で取り込んでも新しい名前として登録されます。紐づけたくない旧名は「×」で外せます（過去の記録は変わりません）。</div>
+        <div class="at-panel-desc" style="margin-bottom:10px;">メンバーの追加・改名・削除ができます。チェックを外すと「非表示リスト（他クラン・脱退）」に移り、登録時の候補に出なくなります（記録は残り、ランキング・合計・日平均には引き続き含まれます。チェックを入れ直すと戻ります）。名前を変えた人は「改名」を押してください。改名に気づかず別の人として登録された場合は、下の「名前を合体」（または各行の「合体」）で後からまとめられます。過去の記録は新しい名前にまとめられ、旧名は下に表示されます。以降、旧名で取り込んでも新しい名前として登録されます。紐づけたくない旧名は「×」で外せます（過去の記録は変わりません）。</div>
         <div class="at-member-add">
           <input class="at-input" id="at-member-new" placeholder="メンバー名">
           <div class="at-btn at-btn-gold at-btn-sm" data-action="chipMemberAdd">追加</div>
@@ -2994,7 +2987,7 @@
         const list = chipManualList(date);
         chipManualMarkDirty(date);
         let added = 0;
-        chipDayList(prev).forEach(function(it){
+        chipDayList(prev, true).forEach(function(it){
           if(!list.some(function(r){ return r.name === it.name; })){ list.push({name: it.name, count: 0}); added++; }
         });
         render();
@@ -3224,11 +3217,6 @@
         chipMembers = sanitizeNameList(chipMembers.concat([name]));
         render();
         saveChipLinks().then(function(){ showToast('メンバーを追加しました'); });
-        return true;
-      }
-      case 'chipToggleShowHidden': {
-        state.chipShowHidden = !state.chipShowHidden;
-        render();
         return true;
       }
       case 'chipManualRestore': {
